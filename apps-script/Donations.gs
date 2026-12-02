@@ -1260,6 +1260,124 @@ function simulateIntentPayment(idToken, intentId, accessToken) {
 }
 
 /**
+ * Lets a donor notify admins via email once they finish paying QRIS (rate-limited 1x per intent).
+ */
+function notifyAdminPaymentClaimed(idToken, intentId, accessToken) {
+  let user = null;
+  if (idToken) {
+    user = requireUser_(idToken);
+  } else if (!accessToken) {
+    throw new Error('Authentication required: Missing token.');
+  }
+
+  const targetIntentId = String(intentId || '').trim();
+  if (!targetIntentId) {
+    throw new Error('Missing intent_id parameter.');
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const intentSheet = ss.getSheetByName(SHEET_NAMES.INTENTS);
+  if (!intentSheet || intentSheet.getLastRow() <= 1) {
+    throw new Error('Intent not found.');
+  }
+
+  const hMap = getHeaderMap_(intentSheet);
+  const rows = intentSheet.getDataRange().getValues();
+  let targetRow = null;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][hMap.intent_id] || '').trim() === targetIntentId) {
+      targetRow = rows[i];
+      break;
+    }
+  }
+  if (!targetRow) {
+    throw new Error('Intent not found.');
+  }
+
+  const rowUserId = String(targetRow[hMap.user_id] || '').trim();
+  if (user) {
+    if (rowUserId !== user.user_id && String(user.role || '').toUpperCase() !== 'ADMIN') {
+      throw new Error('Forbidden: You are not authorized for this donation intent.');
+    }
+  } else {
+    const storedHash = hMap.access_token_hash !== undefined ? targetRow[hMap.access_token_hash] : '';
+    const tokenExp = hMap.access_token_expires_at !== undefined ? targetRow[hMap.access_token_expires_at] : '';
+    verifyGuestAccessToken_(accessToken, storedHash, tokenExp, 'claim_' + targetIntentId);
+  }
+
+  const channel =
+    hMap.payment_channel !== undefined
+      ? String(targetRow[hMap.payment_channel] || '').trim().toUpperCase()
+      : '';
+  if (channel === 'MIDTRANS_SNAP') {
+    throw new Error('Transaksi Midtrans terverifikasi otomatis, tidak perlu notifikasi manual.');
+  }
+
+  const status = String(targetRow[hMap.status] || '').trim().toUpperCase();
+  if (status === 'MATCHED') {
+    return { status: 'ok', already_paid: true, message: 'Donasi ini sudah terverifikasi lunas.' };
+  }
+  if (status !== 'PENDING' && status !== 'EXPIRED') {
+    throw new Error('Status donasi (' + status + ') tidak dapat dikonfirmasi.');
+  }
+
+  // Prevent spam and protect daily MailApp quota (1 alert per intent for 6 hours).
+  const cacheKey = 'CLAIM_NOTIF_' + targetIntentId;
+  const cache = typeof CacheService !== 'undefined' && CacheService.getScriptCache ? CacheService.getScriptCache() : null;
+  if (cache && cache.get(cacheKey)) {
+    return {
+      status: 'ok',
+      notified: false,
+      already_notified: true,
+      message: 'Notifikasi sudah dikirim ke admin. Mohon tunggu pengecekan mutasi.'
+    };
+  }
+
+  const refCode = String(targetRow[hMap.ref_code] || '').trim();
+  const amount = Number(targetRow[hMap.amount]) || 0;
+  const program = String(targetRow[hMap.program] || 'Beasiswa Alumni UPI').trim();
+  const donorName =
+    (user && user.full_name) ||
+    (hMap.donor_name !== undefined ? String(targetRow[hMap.donor_name] || '').trim() : '') ||
+    'Donatur IKA UPI';
+  const claimedAt = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss') + ' WIB';
+
+  let mailOut = { sent: false, error: 'Notifier unavailable' };
+  if (typeof sendAdminPaymentClaimAlert_ === 'function') {
+    mailOut = sendAdminPaymentClaimAlert_({
+      intent_id: targetIntentId,
+      ref_code: refCode,
+      donor_name: donorName,
+      amount: amount,
+      program: program,
+      claimed_at: claimedAt
+    });
+  }
+
+  if (cache && mailOut.sent) {
+    cache.put(cacheKey, '1', 21600);
+  }
+
+  if (typeof logAudit_ === 'function') {
+    logAudit_(
+      (user && user.email) || ('GUEST:' + refCode),
+      'DONOR_CLAIM_PAID',
+      targetIntentId,
+      'ref=' + refCode + ' amount=' + amount + ' email_sent=' + Boolean(mailOut.sent)
+    );
+  }
+
+  return {
+    status: 'ok',
+    notified: Boolean(mailOut.sent),
+    already_notified: false,
+    message: mailOut.sent
+      ? 'Notifikasi berhasil dikirim ke admin. Admin akan mengecek mutasi dan meng-ACC donasi Anda.'
+      : 'Klaim dicatat, namun email notifikasi admin terkendala: ' + (mailOut.error || 'MailApp error')
+  };
+}
+
+/**
  * Retrieves the logged-in Alumni/Admin's personal donation history and stats.
  */
 function getMyDonations(idToken) {

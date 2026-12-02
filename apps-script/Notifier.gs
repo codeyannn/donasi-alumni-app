@@ -322,6 +322,57 @@ function sendGuestAccessRecoveryEmail_(email, name, refCode, fragmentUrl) {
 }
 
 /**
+ * Sends a prompt email alert to admins when a donor clicks "Saya Sudah Bayar" on QRIS.
+ */
+function sendAdminPaymentClaimAlert_(data) {
+  try {
+    const emailList =
+      typeof getAuthorizedAdminEmails_ === "function" ? getAuthorizedAdminEmails_() : [];
+    if (emailList.length === 0) {
+      return { sent: false, error: "No authorized admin emails configured." };
+    }
+
+    const orgName = getConfig_("ORG_NAME") || "Pengelola Beasiswa Ikatan Alumni UPI";
+    const baseUrl =
+      (typeof getSecureConfig_ === "function" && getSecureConfig_("FRONTEND_URL", true)) ||
+      getConfig_("FRONTEND_URL") ||
+      "https://beasiswa-alumni-upi.netlify.app";
+    const adminUrl = String(baseUrl).replace(/\/+$/, "") + "/admin.html";
+    const formattedAmount = formatRupiah(data.amount);
+
+    const htmlBody = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; color: #1E293B;">
+        <h3 style="color: #8B0000; margin-bottom: 6px;">[PERLU CEK &amp; ACC] Klaim Pembayaran QRIS</h3>
+        <p style="font-size: 14px; margin-top: 0;">Donatur mengklik <strong>Saya Sudah Bayar</strong>. Cek notifikasi masuk di ShopeePay Merchant, lalu klik <strong>ACC Lunas</strong> di Portal Admin jika nominal sudah cocok:</p>
+        <div style="background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px; margin: 14px 0; font-size: 14px;">
+          <div><strong>Nominal Persis:</strong> <span style="color: #047857; font-weight: 800;">${escapeHtml_(formattedAmount)}</span></div>
+          <div><strong>Donatur:</strong> ${escapeHtml_(data.donor_name || "Donatur IKA UPI")} (<code>${escapeHtml_(data.ref_code)}</code>)</div>
+          <div><strong>Program:</strong> ${escapeHtml_(data.program || "Beasiswa Alumni UPI")}</div>
+          <div><strong>Waktu Klaim:</strong> ${escapeHtml_(data.claimed_at || "")}</div>
+        </div>
+        <div style="margin: 18px 0;">
+          <a href="${escapeHtml_(adminUrl)}" style="background-color: #8B0000; color: #FFFFFF; padding: 10px 18px; border-radius: 6px; text-decoration: none; font-weight: bold;">
+            Buka Portal Admin (Tab Konfirmasi QRIS)
+          </a>
+        </div>
+        <p style="font-size: 12px; color: #64748B;">${escapeHtml_(orgName)} - Jangan ACC sebelum nominal persis terlihat masuk di aplikasi merchant.</p>
+      </div>
+    `;
+
+    MailApp.sendEmail({
+      to: emailList.join(","),
+      subject: `[CEK QRIS] ${formattedAmount} - ${data.ref_code} (${data.donor_name || "Donatur"})`,
+      htmlBody: htmlBody,
+    });
+    return { sent: true, error: "" };
+  } catch (err) {
+    const errMsg = String((err && err.message) || err || "MailApp error");
+    Logger.log("Admin payment claim email error: " + errMsg);
+    return { sent: false, error: errMsg };
+  }
+}
+
+/**
  * Helper to escape HTML characters.
  */
 function escapeHtml_(str) {

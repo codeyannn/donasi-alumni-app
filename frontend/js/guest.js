@@ -417,6 +417,12 @@ function renderGuestPaymentInstruction(res) {
         <div style="${noticeStyle} border-radius: var(--radius-sm); padding: 8px 10px; font-size: 11px; text-align: left;">
           ${escapeGuestHtml(qInfo.qris_notice || 'Scan QRIS ini menggunakan aplikasi bank atau e-wallet yang mendukung QRIS.')}
         </div>
+        <div style="margin-top: 12px;">
+          <button type="button" id="btnGuestClaimPaid" class="btn btn-primary" style="font-size: 12px; padding: 8px 16px;" onclick="handleGuestClaimPaid('${escapeGuestHtml(res.intent_id)}')">
+            Saya Sudah Bayar (Beritahu Admin)
+          </button>
+          <div id="guestClaimPaidMsg" style="font-size: 11px; color: var(--text-sub); margin-top: 6px;"></div>
+        </div>
       </div>
     `;
   } else {
@@ -626,6 +632,51 @@ async function handleGuestLookupSubmit(e) {
   } catch (err) {
     outBox.style.display = 'block';
     outBox.innerHTML = `<div style="color: #DC2626; font-size: 13px;">Error: ${escapeGuestHtml(err.message)}</div>`;
+  }
+}
+
+async function handleGuestClaimPaid(intentId) {
+  const btn = document.getElementById('btnGuestClaimPaid');
+  const msgEl = document.getElementById('guestClaimPaidMsg');
+  const sess = loadGuestSession();
+  if (!sess || !sess.access_token) {
+    if (msgEl) msgEl.innerText = 'Token sesi tidak ditemukan. Muat ulang halaman dengan tautan akses pribadi.';
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Mengirim notifikasi ke admin...';
+  }
+  try {
+    const res = await API.post('notify_payment_claimed', {
+      intent_id: intentId,
+      access_token: sess.access_token
+    });
+    if (res && res.status === 'ok') {
+      if (btn) btn.innerText = 'Notifikasi Terkirim ke Admin';
+      if (msgEl) {
+        msgEl.style.color = '#047857';
+        msgEl.innerText = res.message || 'Notifikasi berhasil dikirim ke admin.';
+      }
+    } else {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = 'Saya Sudah Bayar (Beritahu Admin)';
+      }
+      if (msgEl) {
+        msgEl.style.color = '#DC2626';
+        msgEl.innerText = (res && res.message) || 'Gagal mengirim notifikasi.';
+      }
+    }
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Saya Sudah Bayar (Beritahu Admin)';
+    }
+    if (msgEl) {
+      msgEl.style.color = '#DC2626';
+      msgEl.innerText = 'Error: ' + err.message;
+    }
   }
 }
 

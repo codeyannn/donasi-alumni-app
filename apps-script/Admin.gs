@@ -496,6 +496,7 @@ function getAdminTransactions(adminToken, filters) {
         gateway_transaction_id: tMap && tMap.gateway_transaction_id !== undefined ? String(r[tMap.gateway_transaction_id] || '').trim() : '',
         gateway_status: gatewayStatus,
         receipt_no: tMap && tMap.receipt_no !== undefined ? String(r[tMap.receipt_no] || '').trim() : '',
+        description: tMap && tMap.description !== undefined ? String(r[tMap.description] || '').trim() : '',
         email_status: emailStatus,
         email_error: tMap && tMap.email_error !== undefined ? String(r[tMap.email_error] || '').trim() : ''
       });
@@ -833,7 +834,8 @@ function getAdminPendingIntents(adminToken) {
 function approveDonationIntentAdmin(adminToken, intentId, note) {
   const profile = requireAdmin_(adminToken);
   const targetIntentId = String(intentId || '').trim();
-  const cleanNote = String(note || '').trim().slice(0, 200);
+  // Strip spreadsheet formula prefixes from optional admin note.
+  const cleanNote = String(note || '').trim().replace(/^[=+\-@\t\r]+/, '').slice(0, 200);
   if (!targetIntentId) {
     throw new Error('Missing intent_id parameter.');
   }
@@ -999,7 +1001,7 @@ function approveDonationIntentAdmin(adminToken, intentId, note) {
       profile.email,
       'ADMIN_APPROVE_INTENT',
       targetIntentId,
-      'ref=' + refCode + ' tx=' + txId + ' receipt=' + receiptNo + ' amount=' + amount + ' from=' + currentStatus
+      'ref=' + refCode + ' tx=' + txId + ' receipt=' + receiptNo + ' amount=' + amount + ' from=' + currentStatus + (cleanNote ? ' note=' + cleanNote : '')
     );
 
     return {

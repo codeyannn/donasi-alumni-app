@@ -474,10 +474,34 @@ function runTests() {
     assert.strictEqual(pendingRes.status, "ok");
     assert.ok(pendingRes.intents.some((it) => it.intent_id === guestRes.intent_id));
 
-    const accRes = h.post({ action: "admin_approve_intent", id_token: "tok_admin", intent_id: guestRes.intent_id });
+    // Donor clicks "Saya Sudah Bayar" -> sends 1 email alert to admin; 2nd click is rate-limited
+    const claim1 = h.post({
+      action: "notify_payment_claimed",
+      intent_id: guestRes.intent_id,
+      access_token: guestRes.access_token,
+    });
+    assert.strictEqual(claim1.status, "ok", claim1.message);
+    assert.strictEqual(claim1.notified, true);
+    const claim2 = h.post({
+      action: "notify_payment_claimed",
+      intent_id: guestRes.intent_id,
+      access_token: guestRes.access_token,
+    });
+    assert.strictEqual(claim2.status, "ok");
+    assert.strictEqual(claim2.already_notified, true);
+
+    const accRes = h.post({
+      action: "admin_approve_intent",
+      id_token: "tok_admin",
+      intent_id: guestRes.intent_id,
+      note: "via DANA",
+    });
     assert.strictEqual(accRes.status, "ok", accRes.message);
     assert.ok(/^KWT-\d{4}-\d{6}$/.test(accRes.receipt_no), "Expected official KWT receipt number");
     assert.strictEqual(accRes.email_status, "SENT");
+    const txRes = h.post({ action: "admin_transactions", id_token: "tok_admin" });
+    const approvedTx = (txRes.items || []).find((t) => t.tx_id === accRes.tx_id);
+    assert.ok(approvedTx && String(approvedTx.description || "").includes("via DANA"), "Expected admin note in transaction description");
 
     // Second approve must be rejected
     const dupAcc = h.post({ action: "admin_approve_intent", id_token: "tok_admin", intent_id: guestRes.intent_id });

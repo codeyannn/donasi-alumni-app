@@ -846,15 +846,17 @@ async function loadAdminPendingIntents() {
 }
 
 async function handleApprovePendingIntent(intentId, refCode, formattedAmount) {
-  const ok = confirm(
-    `Pastikan dana sebesar ${formattedAmount} (${refCode}) sudah benar masuk di ShopeePay Merchant / SeaBank.\n\nLanjutkan ACC Lunas dan kirim kuitansi resmi ke donatur?`
+  const noteInput = prompt(
+    `Pastikan dana ${formattedAmount} (${refCode}) sudah benar masuk di ShopeePay Merchant.\n\nCatatan bank/e-wallet pengirim (opsional, mis. via DANA / GoPay / BCA). Klik OK untuk ACC Lunas:`,
+    ""
   );
-  if (!ok) return;
+  if (noteInput === null) return;
 
   try {
     const res = await API.post("admin_approve_intent", {
       id_token: getAuthToken(),
       intent_id: intentId,
+      note: noteInput.trim(),
     });
     if (res.status === "ok") {
       alert(

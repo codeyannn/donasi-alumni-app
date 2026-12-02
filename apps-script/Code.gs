@@ -102,6 +102,11 @@ function doPost(e) {
       return jsonResponse_(res);
     }
 
+    if (pathAction === 'notify_payment_claimed') {
+      const res = notifyAdminPaymentClaimed(idToken, body.intent_id, body.access_token);
+      return jsonResponse_(res);
+    }
+
     if (pathAction === 'resolve_queue') {
       const res = resolveReviewQueueItem(idToken, body.queue_id, body.target_ref_code);
       return jsonResponse_(res);
@@ -225,6 +230,7 @@ function doGet(e) {
     if (
       action === 'my_donations' ||
       action === 'check_intent' ||
+      action === 'notify_payment_claimed' ||
       action === 'guest_lookup' ||
       action === 'rotate_guest_token' ||
       action === 'get_receipt' ||

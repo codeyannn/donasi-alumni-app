@@ -576,6 +576,12 @@ function showTransferInstructionModal(res) {
         <div style="${noticeStyle} border-radius: var(--radius-sm); padding: 8px 12px; font-size: 11px; text-align: left; max-width: 480px; margin: 0 auto;">
           ${escapeApp(qInfo.qris_notice || 'Scan QRIS ini menggunakan aplikasi bank atau e-wallet mana pun. Nominal otomatis terisi, tinggal konfirmasi PIN.')}
         </div>
+        <div style="margin-top: 12px;">
+          <button type="button" id="btnAlumniClaimPaid" class="btn btn-primary" style="font-size: 12px; padding: 8px 16px;" onclick="handleAlumniClaimPaid('${escapeApp(res.intent_id)}')">
+            Saya Sudah Bayar (Beritahu Admin)
+          </button>
+          <div id="alumniClaimPaidMsg" style="font-size: 11px; color: var(--text-sub); margin-top: 6px;"></div>
+        </div>
       </div>
 
       <div style="background: #FFFDF9; border: 1px solid var(--gold-500); border-radius: var(--radius-sm); padding: 12px; font-size: 12px; color: var(--gold-600); font-weight: 600;">
@@ -944,6 +950,46 @@ async function loadMyDonationsData() {
     }
   } catch (err) {
     console.error('Error fetching my donations:', err);
+  }
+}
+
+async function handleAlumniClaimPaid(intentId) {
+  const btn = document.getElementById('btnAlumniClaimPaid');
+  const msgEl = document.getElementById('alumniClaimPaidMsg');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Mengirim notifikasi ke admin...';
+  }
+  try {
+    const res = await API.post('notify_payment_claimed', {
+      id_token: getAuthToken(),
+      intent_id: intentId
+    });
+    if (res && res.status === 'ok') {
+      if (btn) btn.innerText = 'Notifikasi Terkirim ke Admin';
+      if (msgEl) {
+        msgEl.style.color = '#047857';
+        msgEl.innerText = res.message || 'Notifikasi berhasil dikirim ke admin.';
+      }
+    } else {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = 'Saya Sudah Bayar (Beritahu Admin)';
+      }
+      if (msgEl) {
+        msgEl.style.color = '#DC2626';
+        msgEl.innerText = (res && res.message) || 'Gagal mengirim notifikasi.';
+      }
+    }
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Saya Sudah Bayar (Beritahu Admin)';
+    }
+    if (msgEl) {
+      msgEl.style.color = '#DC2626';
+      msgEl.innerText = 'Error: ' + err.message;
+    }
   }
 }
 
