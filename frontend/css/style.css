@@ -449,6 +449,14 @@ footer strong {
   color: var(--crimson-900);
 }
 
+/* Dynamic QRIS SVG sizing */
+#guestQrContainer svg,
+#qrisContainer svg {
+  width: 210px;
+  height: 210px;
+  display: block;
+}
+
 /* Official Receipt & Print Rules (Phase P6) */
 .receipt-sheet {
   background: #FFFFFF;

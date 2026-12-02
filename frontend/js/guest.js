@@ -456,17 +456,19 @@ function renderGuestPaymentInstruction(res) {
     ${privateTokenBanner}
   `;
 
-  if (res.qris && res.qris.qris_payload && typeof QRCode !== 'undefined') {
+  if (res.qris && res.qris.qris_payload && typeof window.qrcode !== 'undefined') {
     const qrEl = document.getElementById('guestQrContainer');
     if (qrEl) {
       qrEl.innerHTML = '';
-      new QRCode(qrEl, {
-        text: res.qris.qris_payload,
-        width: 200,
-        height: 200,
-        colorDark: '#111827',
-        colorLight: '#FFFFFF'
-      });
+      try {
+        // Auto-version + M ECC prevents overflow on long ShopeePay Merchant QRIS payloads (>200 chars).
+        const qr = window.qrcode(0, 'M');
+        qr.addData(res.qris.qris_payload, 'Byte');
+        qr.make();
+        qrEl.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+      } catch (qrErr) {
+        qrEl.innerText = 'Gagal merender QRIS: ' + qrErr.message;
+      }
     }
   }
 }

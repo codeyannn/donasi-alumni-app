@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Dasbor Donasi Saya — Beasiswa IKA UPI</title>
   <link rel="stylesheet" href="css/style.css">
-  <!-- QRCode.js Library for scannable QRIS generation -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- qrcode-generator library for overflow-safe dynamic QRIS generation -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 </head>
 <body>
 
@@ -51,7 +51,7 @@
       <h3 class="card-title">Salurkan Donasi</h3>
       <div id="donationLockNotice" style="display: none; background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; border-radius: var(--radius-sm); padding: 14px; margin-bottom: 16px; font-size: 13px;"></div>
       <p style="font-size: 13px; color: var(--text-sub); margin-bottom: 20px;">
-        Isi nominal donasi dan pilih alokasi program. Sistem menerbitkan QRIS Dinamis tujuan <strong>SeaBank Rekening IKA UPI</strong> dengan nominal otomatis terisi saat di-scan.
+        Isi nominal donasi dan pilih alokasi program. Sistem menerbitkan QRIS Dinamis tujuan <strong>ShopeePay Merchant IKA UPI</strong> dengan nominal otomatis terisi saat di-scan.
       </p>
 
       <form id="intentForm" onsubmit="handleCreateIntent(event)">
@@ -72,10 +72,10 @@
           <div class="form-group">
             <label for="paymentChannelSelect">Metode Pembayaran</label>
             <select id="paymentChannelSelect" class="form-control">
-              <option value="QRIS_SEABANK" selected>QRIS Dinamis — SeaBank Rekening IKA UPI (GoPay, DANA, OVO, &amp; Semua Bank)</option>
+              <option value="QRIS_SEABANK" selected>QRIS Dinamis - ShopeePay Merchant IKA UPI (GoPay, DANA, OVO, &amp; Semua Bank)</option>
             </select>
             <div style="font-size: 11px; color: var(--text-dim); margin-top: 6px;">
-              Nominal otomatis terisi saat scan QRIS (termasuk kode unik Rp 1–99 untuk verifikasi otomatis mutasi SeaBank).
+              Nominal otomatis terisi saat scan QRIS (termasuk kode unik Rp 1-99 untuk verifikasi otomatis mutasi).
             </div>
           </div>
 

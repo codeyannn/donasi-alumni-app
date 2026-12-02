@@ -547,7 +547,7 @@ function showTransferInstructionModal(res) {
     box.innerHTML = `
       <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
         <div>
-          <span class="badge badge-pending" style="margin-bottom: 4px;">QRIS Dinamis &bull; SeaBank Rekening IKA UPI</span>
+          <span class="badge badge-pending" style="margin-bottom: 4px;">QRIS Dinamis &bull; ShopeePay Merchant IKA UPI</span>
           <h3 style="font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--crimson-900);">
             Total Scan QRIS: ${escapeApp(res.formatted_amount)}
           </h3>
@@ -557,7 +557,7 @@ function showTransferInstructionModal(res) {
 
       <div style="background: #FFFFFF; border: 1px solid var(--border-mid); border-radius: var(--radius-sm); padding: 18px; margin-bottom: 14px; text-align: center;">
         <div style="font-size: 12px; color: var(--text-dim); text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Scan QRIS (GoPay, DANA, OVO, SeaBank, &amp; Semua Bank)</div>
-        <div style="font-size: 15px; font-weight: 800; color: var(--crimson-900); margin-bottom: 12px;">BEASISWA IKA UPI (SEABANK)</div>
+        <div style="font-size: 15px; font-weight: 800; color: var(--crimson-900); margin-bottom: 12px;">BEASISWA IKA UPI (QRIS SHOPEEPAY)</div>
 
         <div style="display: flex; justify-content: center; margin-bottom: 12px;">
           <div id="qrisContainer" style="background: #FFFFFF; padding: 12px; border: 1px solid var(--border-mid); border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.05); display: inline-block;"></div>
@@ -579,23 +579,24 @@ function showTransferInstructionModal(res) {
       </div>
 
       <div style="background: #FFFDF9; border: 1px solid var(--gold-500); border-radius: var(--radius-sm); padding: 12px; font-size: 12px; color: var(--gold-600); font-weight: 600;">
-        <div id="pollingStatusLabel">Memantau Notifikasi Dana Masuk SeaBank (Cek otomatis per 5 detik)...</div>
+        <div id="pollingStatusLabel">Memantau Notifikasi Dana Masuk QRIS (Cek otomatis per 5 detik)...</div>
         <div style="font-size: 11px; color: var(--text-dim); font-weight: 400;" id="pollingCountdownLabel">Pengecekan berikutnya dalam 5 detik</div>
       </div>
     `;
 
     setTimeout(() => {
       const qrisElem = document.getElementById('qrisContainer');
-      if (qrisElem && window.QRCode) {
+      if (qrisElem && typeof window.qrcode !== 'undefined') {
         qrisElem.innerHTML = '';
-        new QRCode(qrisElem, {
-          text: qInfo.qris_payload || '',
-          width: 210,
-          height: 210,
-          colorDark: '#111827',
-          colorLight: '#FFFFFF',
-          correctLevel: QRCode.CorrectLevel.M
-        });
+        try {
+          // Auto-version + M ECC prevents overflow on long ShopeePay Merchant QRIS payloads (>200 chars).
+          const qr = window.qrcode(0, 'M');
+          qr.addData(qInfo.qris_payload || '', 'Byte');
+          qr.make();
+          qrisElem.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+        } catch (qrErr) {
+          qrisElem.innerText = 'Gagal merender QRIS: ' + qrErr.message;
+        }
       }
     }, 50);
 
@@ -700,16 +701,19 @@ function showTransferInstructionModal(res) {
   // Render QR Code immediately in background
   setTimeout(() => {
     const qrisElem = document.getElementById('qrisContainer');
-    if (qrisElem && window.QRCode) {
+    if (qrisElem && typeof window.qrcode !== 'undefined') {
       qrisElem.innerHTML = '';
-      new QRCode(qrisElem, {
-        text: (res.qris && res.qris.qris_payload) || `QRIS-DONASI-${res.intent_id}-${va.va_number}-${res.amount}`,
-        width: 180,
-        height: 180,
-        colorDark: "#6B0E17",
-        colorLight: "#FFFFFF",
-        correctLevel: QRCode.CorrectLevel.M
-      });
+      try {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(
+          (res.qris && res.qris.qris_payload) || `QRIS-DONASI-${res.intent_id}-${va.va_number}-${res.amount}`,
+          'Byte'
+        );
+        qr.make();
+        qrisElem.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+      } catch (qrErr) {
+        qrisElem.innerText = 'Gagal merender QRIS: ' + qrErr.message;
+      }
     }
   }, 50);
 
