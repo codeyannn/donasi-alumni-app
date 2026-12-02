@@ -148,6 +148,14 @@ function doPost(e) {
       return jsonResponse_(getAdminReviewQueue(idToken));
     }
 
+    if (pathAction === 'admin_pending_intents') {
+      return jsonResponse_(getAdminPendingIntents(idToken));
+    }
+
+    if (pathAction === 'admin_approve_intent') {
+      return jsonResponse_(approveDonationIntentAdmin(idToken, body.intent_id, body.note));
+    }
+
     if (pathAction === 'admin_insights') {
       return jsonResponse_(getAdminInsights(idToken));
     }
@@ -223,6 +231,8 @@ function doGet(e) {
       action === 'admin_verifications' ||
       action === 'admin_verif_proof' ||
       action === 'admin_queue' ||
+      action === 'admin_pending_intents' ||
+      action === 'admin_approve_intent' ||
       action === 'admin_insights' ||
       action === 'admin_programs' ||
       action === 'save_program' ||

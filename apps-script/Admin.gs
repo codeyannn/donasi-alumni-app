@@ -752,5 +752,271 @@ function retryTransactionEmail(adminToken, txId) {
   }
 }
 
+/**
+ * Lists non-Midtrans donation intents (PENDING / EXPIRED) so admin can verify
+ * ShopeePay Merchant QRIS payments manually with 1 click.
+ */
+function getAdminPendingIntents(adminToken) {
+  requireAdmin_(adminToken);
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const intentSheet = ss.getSheetByName(SHEET_NAMES.INTENTS);
+  if (!intentSheet || intentSheet.getLastRow() <= 1) {
+    return { status: 'ok', count: 0, pending_count: 0, intents: [] };
+  }
+
+  const hMap = getHeaderMap_(intentSheet);
+  const rows = intentSheet.getDataRange().getValues();
+  const usersByRef = getUsersMapByRefCode_();
+  const nowMs = Date.now();
+  const intents = [];
+  let activePendingCount = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const channel =
+      hMap.payment_channel !== undefined
+        ? String(r[hMap.payment_channel] || 'MANUAL_TRANSFER').trim().toUpperCase()
+        : 'MANUAL_TRANSFER';
+    if (channel === 'MIDTRANS_SNAP') continue;
+
+    const rawStatus = String(r[hMap.status] || '').trim().toUpperCase();
+    if (rawStatus !== 'PENDING' && rawStatus !== 'EXPIRED') continue;
+
+    const refCode = String(r[hMap.ref_code] || '').trim();
+    const matchedUser = usersByRef[refCode] || null;
+    const expRaw = hMap.expires_at !== undefined ? r[hMap.expires_at] : '';
+    const expMs = expRaw ? new Date(expRaw).getTime() : 0;
+    const displayStatus =
+      rawStatus === 'PENDING' && expMs > 0 && nowMs > expMs ? 'EXPIRED' : rawStatus;
+    if (displayStatus === 'PENDING') activePendingCount++;
+
+    const amount = Number(r[hMap.amount]) || 0;
+    intents.push({
+      intent_id: String(r[hMap.intent_id] || '').trim(),
+      ref_code: refCode,
+      donor_type:
+        hMap.donor_type !== undefined
+          ? String(r[hMap.donor_type] || '').trim().toUpperCase()
+          : /^G/i.test(refCode) ? 'GUEST' : 'ALUMNI',
+      donor_name:
+        (hMap.donor_name !== undefined ? String(r[hMap.donor_name] || '').trim() : '') ||
+        (matchedUser ? matchedUser.full_name : '') ||
+        'Donatur IKA UPI',
+      donor_email:
+        (hMap.donor_email !== undefined ? String(r[hMap.donor_email] || '').trim() : '') ||
+        (matchedUser ? matchedUser.email : ''),
+      program: String(r[hMap.program] || 'Beasiswa Alumni UPI').trim(),
+      amount: amount,
+      formatted_amount: formatRupiah(amount),
+      payment_channel: channel,
+      bank: String(r[hMap.bank] || 'SEABANK').trim(),
+      status: displayStatus,
+      created_at: r[hMap.created_at] || '',
+      expires_at: expRaw || ''
+    });
+  }
+
+  const latest = intents.reverse().slice(0, 100);
+  return {
+    status: 'ok',
+    count: latest.length,
+    pending_count: activePendingCount,
+    intents: latest
+  };
+}
+
+/**
+ * Confirms a PENDING or EXPIRED QRIS/manual donation intent as paid by Admin,
+ * writes the transaction, issues an official KWT receipt, sends donor email, and logs audit.
+ */
+function approveDonationIntentAdmin(adminToken, intentId, note) {
+  const profile = requireAdmin_(adminToken);
+  const targetIntentId = String(intentId || '').trim();
+  const cleanNote = String(note || '').trim().slice(0, 200);
+  if (!targetIntentId) {
+    throw new Error('Missing intent_id parameter.');
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const intentSheet = ss.getSheetByName(SHEET_NAMES.INTENTS);
+    const txSheet = ss.getSheetByName(SHEET_NAMES.TRANSACTIONS);
+    if (!intentSheet || intentSheet.getLastRow() <= 1 || !txSheet) {
+      throw new Error('Sheet donation_intents atau transactions belum tersedia.');
+    }
+
+    const hMap = getHeaderMap_(intentSheet);
+    const rows = intentSheet.getDataRange().getValues();
+    let rowIdx1 = -1;
+    let row = null;
+
+    for (let i = 1; i < rows.length; i++) {
+      if (String(rows[i][hMap.intent_id] || '').trim() === targetIntentId) {
+        rowIdx1 = i + 1;
+        row = rows[i];
+        break;
+      }
+    }
+    if (!row) {
+      throw new Error('Donation intent "' + targetIntentId + '" tidak ditemukan.');
+    }
+
+    const channel =
+      hMap.payment_channel !== undefined
+        ? String(row[hMap.payment_channel] || 'MANUAL_TRANSFER').trim().toUpperCase()
+        : 'MANUAL_TRANSFER';
+    if (channel === 'MIDTRANS_SNAP') {
+      throw new Error('Forbidden: Transaksi Midtrans Snap tidak dapat di-ACC manual.');
+    }
+
+    const currentStatus = String(row[hMap.status] || '').trim().toUpperCase();
+    if (currentStatus === 'MATCHED') {
+      throw new Error('Intent ini sudah berstatus MATCHED (Lunas).');
+    }
+    if (currentStatus !== 'PENDING' && currentStatus !== 'EXPIRED') {
+      throw new Error('Intent dengan status "' + currentStatus + '" tidak dapat di-ACC.');
+    }
+
+    const now = new Date();
+    const refCode = String(row[hMap.ref_code] || '').trim();
+    const userId = String(row[hMap.user_id] || '').trim();
+    const amount = Number(row[hMap.amount]) || 0;
+    const bank = String(row[hMap.bank] || 'SEABANK').trim();
+    const program = String(row[hMap.program] || 'Beasiswa Alumni UPI').trim();
+    const programId = hMap.program_id !== undefined ? String(row[hMap.program_id] || '').trim() : '';
+
+    const usersByRef = getUsersMapByRefCode_();
+    const matchedUser = usersByRef[refCode] || null;
+    const rawDonorName =
+      (hMap.donor_name !== undefined ? String(row[hMap.donor_name] || '').trim() : '') ||
+      (matchedUser ? matchedUser.full_name : '') ||
+      'Donatur IKA UPI';
+    const donorEmail =
+      (hMap.donor_email !== undefined ? String(row[hMap.donor_email] || '').trim() : '') ||
+      (matchedUser ? matchedUser.email : '');
+    const donorType =
+      (hMap.donor_type !== undefined ? String(row[hMap.donor_type] || '').trim().toUpperCase() : '') ||
+      (/^G/i.test(refCode) ? 'GUEST' : 'ALUMNI');
+    const isAnonRaw = hMap.is_anonymous !== undefined ? String(row[hMap.is_anonymous] || '').toUpperCase() : '';
+    const isAnonymous =
+      isAnonRaw === 'YES' || (typeof getIntentAnonBridge_ === 'function' && getIntentAnonBridge_(targetIntentId) === 'YES')
+        ? 'YES'
+        : 'NO';
+    const displayDonorName = maskDonorName(rawDonorName, isAnonymous === 'YES');
+    const tokenHash = hMap.access_token_hash !== undefined ? String(row[hMap.access_token_hash] || '') : '';
+    const tokenExp = hMap.access_token_expires_at !== undefined ? row[hMap.access_token_expires_at] : '';
+
+    const txId = 'TX_' + Utilities.getUuid().substring(0, 8).toUpperCase();
+    const txDate = Utilities.formatDate(now, 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
+    const receiptNo = typeof allocateNextReceiptNo_ === 'function' ? allocateNextReceiptNo_(ss, now) : '';
+    const receiptIssuedAt = receiptNo ? now.toISOString() : '';
+
+    // Write-ahead: append transaction before closing intent to match non-ACID Sheets invariant.
+    const txRow = buildTransactionRowByHeader_(txSheet, {
+      tx_id: txId,
+      mutation_id: 'ADMIN_ACC_' + targetIntentId,
+      received_at: now.toISOString(),
+      bank: bank,
+      account_masked: 'QRIS_MERCHANT',
+      tx_date: txDate,
+      amount: amount,
+      description: ('ADMIN ACC ' + refCode + ' ' + rawDonorName + (cleanNote ? ' - ' + cleanNote : '')).trim().slice(0, 200),
+      donor_name_raw: rawDonorName,
+      donor_display_name: displayDonorName,
+      match_status: 'MANUAL_MATCHED',
+      match_tier: 'MANUAL',
+      user_id: userId,
+      ref_code: refCode,
+      intent_id: targetIntentId,
+      program: program,
+      is_anonymous: isAnonymous,
+      donor_type: donorType,
+      donor_email: donorEmail,
+      program_id: programId,
+      payment_channel: channel,
+      gateway_order_id: '',
+      gateway_transaction_id: '',
+      gateway_payment_type: channel === 'QRIS_SEABANK' ? 'qris_shopeepay' : 'manual_bank_transfer',
+      gateway_status: 'ADMIN_APPROVED',
+      gross_amount: amount,
+      gateway_fee: 0,
+      net_amount: amount,
+      receipt_no: receiptNo,
+      receipt_issued_at: receiptIssuedAt,
+      access_token_hash: tokenHash,
+      access_token_expires_at: tokenExp,
+      email_status: donorEmail ? 'PENDING' : 'NOT_APPLICABLE',
+      email_sent_at: '',
+      email_error: ''
+    });
+
+    txSheet.appendRow(txRow);
+    const txRowIdx1 = txSheet.getLastRow();
+
+    intentSheet.getRange(rowIdx1, hMap.status + 1).setValue('MATCHED');
+    if (hMap.matched_tx_id !== undefined) {
+      intentSheet.getRange(rowIdx1, hMap.matched_tx_id + 1).setValue(txId);
+    }
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
+
+    if (typeof invalidatePublicSummaryCache_ === 'function') {
+      invalidatePublicSummaryCache_();
+    }
+
+    let emailStatus = donorEmail ? 'PENDING' : 'NOT_APPLICABLE';
+    let emailError = '';
+    if (donorEmail && typeof sendDonorDonationReceivedEmail_ === 'function') {
+      const mailOut = sendDonorDonationReceivedEmail_({
+        to_email: donorEmail,
+        full_name: rawDonorName,
+        ref_code: refCode,
+        amount: amount,
+        bank: channel === 'QRIS_SEABANK' ? 'QRIS ShopeePay Merchant' : bank,
+        date: txDate,
+        program: program,
+        receipt_no: receiptNo
+      });
+      const tMap = getHeaderMap_(txSheet);
+      if (mailOut && mailOut.sent === false) {
+        emailStatus = 'FAILED';
+        emailError = String(mailOut.error || 'MailApp error').slice(0, 200);
+        if (tMap.email_status !== undefined) txSheet.getRange(txRowIdx1, tMap.email_status + 1).setValue('FAILED');
+        if (tMap.email_error !== undefined) txSheet.getRange(txRowIdx1, tMap.email_error + 1).setValue(emailError);
+      } else {
+        emailStatus = 'SENT';
+        if (tMap.email_status !== undefined) txSheet.getRange(txRowIdx1, tMap.email_status + 1).setValue('SENT');
+        if (tMap.email_sent_at !== undefined) txSheet.getRange(txRowIdx1, tMap.email_sent_at + 1).setValue(new Date().toISOString());
+      }
+    }
+
+    logAudit_(
+      profile.email,
+      'ADMIN_APPROVE_INTENT',
+      targetIntentId,
+      'ref=' + refCode + ' tx=' + txId + ' receipt=' + receiptNo + ' amount=' + amount + ' from=' + currentStatus
+    );
+
+    return {
+      status: 'ok',
+      intent_id: targetIntentId,
+      ref_code: refCode,
+      tx_id: txId,
+      receipt_no: receiptNo,
+      amount: amount,
+      formatted_amount: formatRupiah(amount),
+      email_status: emailStatus,
+      email_error: emailError
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 
 

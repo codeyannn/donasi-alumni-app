@@ -446,6 +446,54 @@ function runTests() {
     }
   });
 
+  test("Admin 1-Click QRIS Approval: lists pending intent, approves with KWT receipt & email, blocks non-admin & double-approve", () => {
+    const h = createP7Harness();
+    h.registerOAuth("tok_admin", { sub: "sub_adm", email: "maulanaa1408@upi.edu", name: "Admin" });
+    h.registerOAuth("tok_user", { sub: "sub_usr", email: "user@upi.edu", name: "User" });
+    h.post({ action: "register_or_login", id_token: "tok_admin", role: "ALUMNI", consent: true });
+    h.post({ action: "register_or_login", id_token: "tok_user", role: "ALUMNI", consent: true });
+
+    const guestRes = h.post({
+      action: "create_guest_intent",
+      donor_name: "Tamu QRIS",
+      donor_email: "tamu.qris@example.com",
+      amount: 1000,
+      program_id: "PRG-002",
+      payment_channel: "QRIS_SEABANK",
+      bank: "SEABANK",
+      consent: true,
+    });
+    assert.strictEqual(guestRes.status, "ok");
+
+    // Non-admin & GET blocked
+    assert.strictEqual(h.post({ action: "admin_pending_intents", id_token: "tok_user" }).status, "error");
+    assert.strictEqual(h.post({ action: "admin_approve_intent", id_token: "tok_user", intent_id: guestRes.intent_id }).status, "error");
+    assert.strictEqual(h.get({ action: "admin_pending_intents" }).status, "error");
+
+    const pendingRes = h.post({ action: "admin_pending_intents", id_token: "tok_admin" });
+    assert.strictEqual(pendingRes.status, "ok");
+    assert.ok(pendingRes.intents.some((it) => it.intent_id === guestRes.intent_id));
+
+    const accRes = h.post({ action: "admin_approve_intent", id_token: "tok_admin", intent_id: guestRes.intent_id });
+    assert.strictEqual(accRes.status, "ok", accRes.message);
+    assert.ok(/^KWT-\d{4}-\d{6}$/.test(accRes.receipt_no), "Expected official KWT receipt number");
+    assert.strictEqual(accRes.email_status, "SENT");
+
+    // Second approve must be rejected
+    const dupAcc = h.post({ action: "admin_approve_intent", id_token: "tok_admin", intent_id: guestRes.intent_id });
+    assert.strictEqual(dupAcc.status, "error");
+
+    // Guest polling immediately sees MATCHED + receipt_no
+    const pollRes = h.post({
+      action: "check_intent",
+      intent_id: guestRes.intent_id,
+      access_token: guestRes.access_token,
+    });
+    assert.strictEqual(pollRes.status, "ok");
+    assert.strictEqual(pollRes.intent_status, "MATCHED");
+    assert.strictEqual(pollRes.receipt_no, accRes.receipt_no);
+  });
+
   console.log(`\n==========================================\nP7 ADMIN DASHBOARD SUITE: ${passed} Passed, ${failed} Failed\n==========================================`);
   if (failed > 0) process.exit(1);
 }

@@ -9,6 +9,7 @@ var cachedAdminTransactions = [];
 // Track per-tab loaded state so hidden tabs are lazy-loaded on demand instead of blocking initial load
 var adminLoadedTabs = {
   verif: false,
+  pendingIntents: false,
   queue: false,
   transactions: false,
   programs: false,
@@ -27,6 +28,8 @@ async function ensureAdminTabLoaded(tab, forceRefresh) {
 
   if (tab === "verif") {
     await loadAdminVerifications();
+  } else if (tab === "pendingIntents") {
+    await loadAdminPendingIntents();
   } else if (tab === "queue") {
     await loadAdminQueue();
   } else if (tab === "transactions") {
@@ -56,6 +59,7 @@ async function initAdminPortal() {
 function switchTab(tab) {
   const sectionMap = {
     verif: "sectionVerif",
+    pendingIntents: "sectionPendingIntents",
     queue: "sectionQueue",
     transactions: "sectionTransactions",
     programs: "sectionPrograms",
@@ -64,6 +68,7 @@ function switchTab(tab) {
   };
   const buttonMap = {
     verif: "tabBtnVerif",
+    pendingIntents: "tabBtnPendingIntents",
     queue: "tabBtnQueue",
     transactions: "tabBtnTransactions",
     programs: "tabBtnPrograms",
@@ -774,6 +779,96 @@ async function handleDeleteProgram(programId) {
     }
   } catch (err) {
     alert("Error: " + err.message);
+  }
+}
+
+async function loadAdminPendingIntents() {
+  const tbody = document.getElementById("pendingIntentsTableBody");
+  if (!tbody) return;
+  tbody.innerHTML =
+    '<tr><td colspan="6" style="text-align: center; color: var(--text-dim); padding: 20px;">Memuat daftar donasi pending...</td></tr>';
+
+  try {
+    const res = await API.post("admin_pending_intents", {
+      id_token: getAuthToken(),
+    });
+    if (res.status !== "ok") {
+      throw new Error(res.message || "Gagal memuat daftar donasi pending.");
+    }
+
+    const list = res.intents || [];
+    const badge = document.getElementById("pendingIntentsBadgeCount");
+    if (badge) badge.innerText = String(res.pending_count || list.length);
+
+    if (list.length === 0) {
+      tbody.innerHTML =
+        '<tr><td colspan="6" style="text-align: center; color: var(--text-dim); padding: 24px;">Tidak ada donasi QRIS yang menunggu konfirmasi.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list
+      .map((item) => {
+        const dt = item.created_at
+          ? new Date(item.created_at).toLocaleString("id-ID", {
+              day: "2-digit",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : "-";
+        const statusBadge =
+          item.status === "PENDING"
+            ? '<span class="badge badge-pending">PENDING</span>'
+            : '<span class="badge badge-alert">EXPIRED</span>';
+        return `
+          <tr>
+            <td style="white-space: nowrap; font-size: 12px;">${escapeAdmin(dt)}</td>
+            <td>
+              <div style="font-weight: 700;">${escapeAdmin(item.donor_name)}</div>
+              <div style="font-size: 11px; color: var(--text-dim); font-family: var(--font-mono);">${escapeAdmin(item.ref_code)} &bull; ${escapeAdmin(item.donor_type)}</div>
+              ${item.donor_email ? `<div style="font-size: 11px; color: var(--text-dim);">${escapeAdmin(item.donor_email)}</div>` : ""}
+            </td>
+            <td style="font-size: 12px;">${escapeAdmin(item.program)}</td>
+            <td style="font-family: var(--font-mono); font-weight: 700; color: var(--crimson-900); white-space: nowrap;">${escapeAdmin(item.formatted_amount)}</td>
+            <td>${statusBadge}</td>
+            <td>
+              <button type="button" class="btn btn-success" style="font-size: 11px; padding: 6px 10px;" onclick="handleApprovePendingIntent('${escapeAdmin(item.intent_id)}', '${escapeAdmin(item.ref_code)}', '${escapeAdmin(item.formatted_amount)}')">
+                ACC Lunas
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--crimson-700); padding: 20px;">Gagal memuat: ${escapeAdmin(err.message)}</td></tr>`;
+  }
+}
+
+async function handleApprovePendingIntent(intentId, refCode, formattedAmount) {
+  const ok = confirm(
+    `Pastikan dana sebesar ${formattedAmount} (${refCode}) sudah benar masuk di ShopeePay Merchant / SeaBank.\n\nLanjutkan ACC Lunas dan kirim kuitansi resmi ke donatur?`
+  );
+  if (!ok) return;
+
+  try {
+    const res = await API.post("admin_approve_intent", {
+      id_token: getAuthToken(),
+      intent_id: intentId,
+    });
+    if (res.status === "ok") {
+      alert(
+        `Donasi ${refCode} (${res.formatted_amount}) berhasil di-ACC Lunas!\nNo. Kuitansi: ${res.receipt_no || "-"}\nStatus Email Donatur: ${res.email_status || "-"}`
+      );
+      adminLoadedTabs.transactions = false;
+      adminLoadedTabs.insights = false;
+      adminLoadedTabs.audit = false;
+      await loadAdminPendingIntents();
+    } else {
+      alert("Gagal ACC donasi: " + (res.message || "Terjadi kesalahan."));
+    }
+  } catch (err) {
+    alert("Error ACC donasi: " + err.message);
   }
 }
 
